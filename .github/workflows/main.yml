@@ -1,0 +1,77 @@
+name: Build Thabat Android APK
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Unzip project if uploaded as ZIP
+        run: |
+          if [ -f "thabat_android_github_v5_ready.zip" ]; then
+            echo "Unzipping thabat_android_github_v5_ready.zip..."
+            unzip -o thabat_android_github_v5_ready.zip -d extracted_app
+          elif ls *.zip 1> /dev/null 2>&1; then
+            ZIP_FILE=$(ls -t *.zip | head -n 1)
+            echo "Unzipping $ZIP_FILE..."
+            unzip -o "$ZIP_FILE" -d extracted_app
+          fi
+
+      - name: Locate project directory
+        id: locate
+        run: |
+          if [ -f "extracted_app/thabat_android_starter/settings.gradle.kts" ]; then
+            echo "dir=extracted_app/thabat_android_starter" >> "$GITHUB_OUTPUT"
+          elif [ -f "thabat_android_starter/settings.gradle.kts" ]; then
+            echo "dir=thabat_android_starter" >> "$GITHUB_OUTPUT"
+          elif [ -f "settings.gradle.kts" ]; then
+            echo "dir=." >> "$GITHUB_OUTPUT"
+          else
+            echo "Could not find settings.gradle.kts"
+            ls -la
+            exit 1
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-34 build-tools;34.0.0'
+
+      - name: Accept Android SDK licenses
+        run: yes | sdkmanager --licenses || true
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build Debug APK
+        working-directory: ${{ steps.locate.outputs.dir }}
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Print Debug SHA-1 for Firebase Google Sign-In
+        working-directory: ${{ steps.locate.outputs.dir }}
+        run: |
+          if [ -f "app/thabat-debug.keystore" ]; then
+            keytool -list -v -keystore "app/thabat-debug.keystore" -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA256:" || true
+          fi
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: thabat-debug-apk
+          path: ${{ steps.locate.outputs.dir }}/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
